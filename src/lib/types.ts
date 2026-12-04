@@ -367,6 +367,7 @@ export interface GraphOut {
   truncated: boolean
   node_count: number
   edge_count: number
+  total: number
 }
 
 // ---- authority ------------------------------------------------------------

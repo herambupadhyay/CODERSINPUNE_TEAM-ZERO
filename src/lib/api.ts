@@ -301,7 +301,8 @@ export const knowledgeApi = {
 // ---- graph / authority ----------------------------------------------------
 
 export const graphApi = {
-  get: (projectId: string) => api<GraphOut>(`/projects/${projectId}/graph`),
+  get: (projectId: string, limit?: number, offset?: number) =>
+    api<GraphOut>(`/projects/${projectId}/graph${qs({ limit, offset })}`),
 }
 
 export const authorityApi = {

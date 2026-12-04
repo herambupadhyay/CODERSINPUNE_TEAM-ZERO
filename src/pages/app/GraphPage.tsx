@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
@@ -19,8 +19,8 @@ import { Check, ChevronDown, Pencil, X } from 'lucide-react'
 import { ApiError, authorityApi, graphApi, knowledgeApi } from '@/lib/api'
 import type {
   EvidenceStatus,
+  GraphEdge,
   GraphNode,
-  GraphOut,
   KnowledgeType,
   RelationshipType,
   ReviewState,
@@ -167,11 +167,11 @@ const nodeTypes: NodeTypes = { knowledge: KnowledgeNodeCard }
 /* ------------------------------------------------------------- layout */
 
 function buildNodes(
-  graph: GraphOut,
+  nodeList: GraphNode[],
   active: Set<KnowledgeType>,
   selectedId: string | null,
 ): { nodes: KnowledgeFlowNode[]; visibleIds: Set<string> } {
-  const visible = graph.nodes.filter((n) => active.has(n.type))
+  const visible = nodeList.filter((n) => active.has(n.type))
   const groups = Array.from(new Set(visible.map((n) => n.group))).sort((a, b) => a - b)
   const columnOf = new Map<number, number>(groups.map((g, i) => [g, i]))
   const columns: GraphNode[][] = groups.map(() => [])
@@ -200,8 +200,8 @@ function buildNodes(
   return { nodes, visibleIds: new Set(nodes.map((n) => n.id)) }
 }
 
-function buildEdges(graph: GraphOut, visibleIds: Set<string>): Edge[] {
-  return graph.edges
+function buildEdges(edges: GraphEdge[], visibleIds: Set<string>): Edge[] {
+  return edges
     .filter((e) => visibleIds.has(e.src_item_id) && visibleIds.has(e.dst_item_id))
     .map((e) => ({
       id: e.id,
@@ -506,10 +506,15 @@ export function GraphPage() {
   const { project, projectId } = useCurrentProject()
   const [active, setActive] = useState<Set<KnowledgeType>>(() => new Set(TYPES))
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [offset, setOffset] = useState(0)
+  const [allNodes, setAllNodes] = useState<GraphNode[]>([])
+  const [allEdges, setAllEdges] = useState<GraphEdge[]>([])
+
+  const LIMIT = 400
 
   const graphQuery = useQuery({
-    queryKey: ['graph', projectId],
-    queryFn: () => graphApi.get(projectId as string),
+    queryKey: ['graph', projectId, offset],
+    queryFn: () => graphApi.get(projectId as string, LIMIT, offset),
     enabled: !!projectId,
   })
 
@@ -521,16 +526,29 @@ export function GraphPage() {
   const canReview = !!meQuery.data?.can.review_findings
 
   const graph = graphQuery.data
+
+  // Accumulate nodes/edges across paginated fetches
+  useEffect(() => {
+    if (!graph) return
+    if (offset === 0) {
+      setAllNodes(allNodes)
+      setAllEdges(allEdges)
+    } else {
+      setAllNodes((prev) => [...prev, ...graph.nodes])
+      setAllEdges((prev) => [...prev, ...graph.edges])
+    }
+  }, [graph, offset])
+
   const { nodes, visibleIds } = useMemo(
     () =>
-      graph
-        ? buildNodes(graph, active, selectedId)
+      allNodes.length > 0
+        ? buildNodes(allNodes, active, selectedId)
         : { nodes: [] as KnowledgeFlowNode[], visibleIds: new Set<string>() },
-    [graph, active, selectedId],
+    [allNodes, active, selectedId],
   )
   const edges = useMemo(
-    () => (graph ? buildEdges(graph, visibleIds) : []),
-    [graph, visibleIds],
+    () => (allEdges.length > 0 ? buildEdges(allEdges, visibleIds) : []),
+    [allEdges, visibleIds],
   )
 
   const toggleType = (type: KnowledgeType) => {
@@ -545,11 +563,11 @@ export function GraphPage() {
 
   const headerActions = (
     <div className="flex flex-wrap items-center gap-3">
-      <span className="font-mono text-[11px] tracking-[0.1em] text-muted uppercase">
-        {graph
-          ? `${nodes.length} nodes · ${edges.length} edges · scope-filtered`
-          : 'scope-filtered'}
-      </span>
+        <span className="font-mono text-[11px] tracking-[0.1em] text-muted uppercase">
+          {graph
+            ? `${allNodes.length} nodes · ${allEdges.length} edges · scope-filtered`
+            : 'scope-filtered'}
+        </span>
       <div className="flex flex-wrap gap-1.5">
         {TYPES.map((t) => (
           <button
@@ -599,7 +617,7 @@ export function GraphPage() {
         }
       />
     )
-  } else if (!graph || graph.nodes.length === 0) {
+  } else if (!graph || allNodes.length === 0) {
     body = (
       <EmptyState
         title="The knowledge graph will build as documents are processed."
@@ -622,9 +640,18 @@ export function GraphPage() {
     body = (
       <div className="pd-graph-wrap">
         <div className="pd-graph" data-testid="pd-graph" aria-label="Knowledge graph canvas">
-          {graph.truncated ? (
-            <div className="pd-banner absolute left-1/2 top-3 z-[13] max-w-[70%] -translate-x-1/2" role="status">
-              Showing the first {graph.nodes.length} nodes — refine filters for more.
+          {graph && graph.truncated ? (
+            <div className="pd-banner absolute left-1/2 top-3 z-[13] max-w-[70%] -translate-x-1/2 flex items-center gap-2" role="status">
+              Showing {allNodes.length} of {graph.total} nodes
+              <button
+                type="button"
+                onClick={() => setOffset((prev) => prev + LIMIT)}
+                disabled={graphQuery.isPending}
+                className="inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-line bg-paper px-3 py-1.5 text-xs font-mono transition-colors hover:bg-paper-hover"
+              >
+                Load more
+                {graphQuery.isPending ? <Spinner size={11} /> : null}
+              </button>
             </div>
           ) : null}
           <ReactFlow

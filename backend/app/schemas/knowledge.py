@@ -81,6 +81,7 @@ class GraphOut(ApiModel):
     truncated: bool = False
     node_count: int = 0
     edge_count: int = 0
+    total: int = 0
 
 
 class EvidenceOut(ApiModel):

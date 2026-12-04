@@ -448,6 +448,8 @@ _GRAPH_TYPE_ORDER = [
 
 @router.get("/{project_id}/graph", response_model=GraphOut)
 def get_knowledge_graph(
+    limit: int = Query(default=_GRAPH_NODE_CAP, ge=1, le=_GRAPH_NODE_CAP, description="Max nodes to return"),
+    offset: int = Query(default=0, ge=0, description="Nodes to skip (pagination)"),
     ctx: ProjectContext = Depends(project_context),
     db: Session = Depends(get_db),
 ) -> GraphOut:
@@ -456,7 +458,8 @@ def get_knowledge_graph(
     items = db.scalars(
         visible_knowledge(db, ctx.user, ctx.project, ctx.role)
         .order_by(KnowledgeItem.type, KnowledgeItem.title)
-        .limit(_GRAPH_NODE_CAP)
+        .offset(offset)
+        .limit(limit)
     ).all()
     visible_ids = {item.id for item in items}
 
@@ -501,7 +504,8 @@ def get_knowledge_graph(
     return GraphOut(
         nodes=nodes,
         edges=edges,
-        truncated=total > len(nodes),
+        truncated=total > offset + len(nodes),
         node_count=len(nodes),
         edge_count=len(edges),
+        total=total,
     )
