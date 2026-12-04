@@ -10,7 +10,6 @@ import httpx
 from app.core.config import get_settings
 
 log = logging.getLogger("projectpulse.embed")
-print("EMBEDDING.PY MODULE LOADED - v4 BATCHED", flush=True)
 
 MODEL_NAME = "nvidia/nemotron-3-embed-1b"  # 2048 dims
 

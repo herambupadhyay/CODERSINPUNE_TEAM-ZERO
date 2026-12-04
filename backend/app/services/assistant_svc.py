@@ -274,8 +274,8 @@ async def ask(db: Session, *, ctx: ProjectContext, payload: AskIn) -> dict:
         "conversation_id": str(conv.id),
         "message": out.model_dump(mode="json"),
         "retrieved_count": len(chunks),
-        "model": result.model,
-        "demo_mode": bool(result.demo_mode),
+        "model": result.model if result else None,
+        "demo_mode": bool(result.demo_mode) if result else False,
         "uncertainty": meta.get("uncertainty"),
     }
 

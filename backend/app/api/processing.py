@@ -173,8 +173,14 @@ async def process_document_job(document_id: str) -> None:
             ).all()
         )
         vectors = await embed_texts([chunk.text for chunk in chunks]) if chunks else []
-        for chunk, vector in zip(chunks, vectors, strict=True):
-            chunk.embedding = vector
+        # embed_texts may return fewer vectors than chunks on partial provider failure;
+        # zip_longest skips missing vectors instead of crashing the whole job.
+        from itertools import zip_longest
+        for chunk, vector in zip_longest(chunks, vectors):
+            if vector is not None:
+                chunk.embedding = vector
+            else:
+                log.warning("Embedding missing for chunk %s (seq %s)", chunk.id, chunk.seq)
         job.stage = "extracting"
         db.commit()
 
