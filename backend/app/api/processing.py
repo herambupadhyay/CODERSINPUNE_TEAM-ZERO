@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.deps import ProjectContext, get_db, project_context
 from app.db.base import utcnow
-from app.db.models import Document, DocumentProcessingJob, EvidenceChunk
+from app.db.models import Document, DocumentProcessingJob, EvidenceChunk, KnowledgeEvidence
 from app.db.session import SessionLocal
 from app.domain.enums import DocumentStatus, JobStatus
 from app.schemas.document import JobOut
@@ -140,27 +140,64 @@ async def process_document_job(document_id: str) -> None:
         db.commit()
 
         drafts = chunk_text(parsed)
-        db.execute(delete(EvidenceChunk).where(EvidenceChunk.document_id == document.id))
+
+        # --- Diff-based chunk reconciliation: preserve chunk IDs where text
+        # is unchanged so KnowledgeEvidence links survive reprocessing ---
+        existing_chunks = {
+            chunk.seq: chunk
+            for chunk in db.scalars(
+                select(EvidenceChunk)
+                .where(EvidenceChunk.document_id == document.id)
+                .order_by(EvidenceChunk.seq)
+            ).all()
+        }
+        new_seq_set = {draft.seq for draft in drafts}
+
+        # Delete chunks whose seq no longer exists (cascades to KnowledgeEvidence)
+        for seq, chunk in existing_chunks.items():
+            if seq not in new_seq_set:
+                db.delete(chunk)
+
         for draft in drafts:
-            db.add(
-                EvidenceChunk(
-                    id=uuid.uuid4(),
-                    project_id=document.project_id,
-                    document_id=document.id,
-                    seq=draft.seq,
-                    text=draft.text,
-                    page_number=draft.page_number,
-                    section=draft.section,
-                    char_start=draft.char_start,
-                    char_end=draft.char_end,
-                    source_type="document",
-                    access_scope=document.access_scope,
-                    meta={"filename": document.original_name},
-                    embedding=None,
-                    created_at=utcnow(),
-                    updated_at=utcnow(),
+            existing = existing_chunks.get(draft.seq)
+            if existing is not None:
+                if existing.text == draft.text:
+                    # Unchanged — preserve ID, embedding, and all evidence links
+                    continue
+                # Text changed — update, clear embedding (needs re-embed),
+                # delete stale evidence quotes that no longer match
+                existing.text = draft.text
+                existing.page_number = draft.page_number
+                existing.section = draft.section
+                existing.char_start = draft.char_start
+                existing.char_end = draft.char_end
+                existing.embedding = None
+                existing.updated_at = utcnow()
+                db.execute(
+                    delete(KnowledgeEvidence).where(
+                        KnowledgeEvidence.chunk_id == existing.id
+                    )
                 )
-            )
+            else:
+                db.add(
+                    EvidenceChunk(
+                        id=uuid.uuid4(),
+                        project_id=document.project_id,
+                        document_id=document.id,
+                        seq=draft.seq,
+                        text=draft.text,
+                        page_number=draft.page_number,
+                        section=draft.section,
+                        char_start=draft.char_start,
+                        char_end=draft.char_end,
+                        source_type="document",
+                        access_scope=document.access_scope,
+                        meta={"filename": document.original_name},
+                        embedding=None,
+                        created_at=utcnow(),
+                        updated_at=utcnow(),
+                    )
+                )
         document.chunk_count = len(drafts)
         job.stage = "embedding"
         db.commit()
